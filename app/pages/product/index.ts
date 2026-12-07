@@ -1,4 +1,4 @@
-import { Request, Response, redirect, session, sql } from "@elements/app";
+import { Request, Response, redirect, session, db } from "@elements/app";
 import { products, stockMovements } from "#app/shared/services/inventory";
 import html, { OnOrder, SupplierOption } from "./template";
 
@@ -10,11 +10,11 @@ export default function route(req: Request, res: Response) {
 
   let id = req.params.id;
 
-  let { onHand } = sql<{ onHand: number }>(`select onHand from products where id::text = ${id}`).firstOrThrow("No such product.");
+  let { onHand } = db.query<{ onHand: number }>`select onHand from products where id::text = ${id}`.firstOrThrow("No such product.");
 
-  let suppliers = sql<SupplierOption>(`select id, name from suppliers order by name`).all();
+  let suppliers = db.query<SupplierOption>`select id, name from suppliers order by name`.all();
 
-  let onOrder = sql<OnOrder>(`
+  let onOrder = db.query<OnOrder>`
     select po.id as purchaseOrderId, po.number, l.quantityOrdered - l.quantityReceived as remaining
     from poLines l
     join purchaseOrders po on po.id = l.purchaseOrderId
@@ -22,7 +22,7 @@ export default function route(req: Request, res: Response) {
       and po.status in ('sent', 'partially_received')
       and l.quantityReceived < l.quantityOrdered
     order by po.number
-  `).all();
+  `.all();
 
   return new html({
     products: products.view({ id }),

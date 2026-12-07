@@ -1,4 +1,4 @@
-import { test, equal, session, sql } from "@elements/app";
+import { test, equal, session, db } from "@elements/app";
 import {
   addLine,
   createPurchaseOrder,
@@ -21,16 +21,16 @@ interface LineRow {
 }
 
 function linesOf(purchaseOrderId: string): LineRow[] {
-  return sql<LineRow>(`
+  return db.query<LineRow>`
     select l.id, l.productId, l.quantityOrdered, l.quantityReceived
     from poLines l join products p on p.id = l.productId
     where l.purchaseOrderId = ${purchaseOrderId}
     order by p.sku
-  `).all();
+  `.all();
 }
 
 function statusOf(purchaseOrderId: string): string {
-  return sql<{ status: string }>(`select status from purchaseOrders where id = ${purchaseOrderId}`).firstOrThrow().status;
+  return db.query<{ status: string }>`select status from purchaseOrders where id = ${purchaseOrderId}`.firstOrThrow().status;
 }
 
 /** A supplier with two low products and one healthy one, and a draft for it. */
@@ -70,7 +70,7 @@ test("purchasing", () => {
     }
 
     expectError(err, "Only a manager");
-    equal(sql(`select 1 from purchaseOrders where supplierId = ${supplier}`).length, 0);
+    equal(db.query`select 1 from purchaseOrders where supplierId = ${supplier}`.length, 0);
   });
 
   test("a draft takes lines from its own supplier only", () => {
@@ -97,10 +97,10 @@ test("purchasing", () => {
 
     equal(statusOf(order), "sent");
 
-    let jobs = sql<{ n: number }>(`
+    let jobs = db.query<{ n: number }>`
       select count(*)::int as n from elements.jobs
       where path like '%send-purchase-order%' and fields->>'purchaseOrderId' = ${order}
-    `).firstOrThrow();
+    `.firstOrThrow();
 
     equal(jobs.n, 1);
 
@@ -150,11 +150,11 @@ test("purchasing", () => {
     equal(onHand(edge), 8);
     equal(statusOf(order), "received");
 
-    let receipts = sql<{ delta: number; userName: string }>(`
+    let receipts = db.query<{ delta: number; userName: string }>`
       select delta, userName from stockMovements
       where purchaseOrderId = ${order} and productId = ${low}
       order by createdAt, id
-    `).all();
+    `.all();
 
     equal(receipts, [{ delta: 3, userName: "Sam Staff" }, { delta: 5, userName: "Sam Staff" }]);
   });

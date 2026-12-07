@@ -1,5 +1,5 @@
 import "./style.css";
-import { LiveView, session, sql, ValidationError } from "@elements/app";
+import { LiveView, session, ValidationError, db } from "@elements/app";
 import { Alert } from "@elements/ui/alert";
 import { Button } from "@elements/ui/button";
 import { Card, CardContent, CardFooter } from "@elements/ui/card";
@@ -27,7 +27,7 @@ export interface SupplierForm {
 }
 
 export function listSuppliers(): Supplier[] {
-  return sql<Supplier>(`select id, name, contactName, email from suppliers order by name`).all();
+  return db.query<Supplier>`select id, name, contactName, email from suppliers order by name`.all();
 }
 
 /**
@@ -50,16 +50,16 @@ export function saveSupplier(form: SupplierForm): Supplier[] {
     throw new ValidationError("Enter the email purchase orders go to.");
   }
 
-  let clash = sql(`select 1 from suppliers where lower(name) = lower(${name}) and id::text <> ${form.id}`);
+  let clash = db.query`select 1 from suppliers where lower(name) = lower(${name}) and id::text <> ${form.id}`;
 
   if (!clash.empty()) {
     throw new ValidationError(`${name} is already a supplier.`);
   }
 
   if (form.id) {
-    sql(`update suppliers set name = ${name}, contactName = ${contactName}, email = ${email} where id = ${form.id}`);
+    db.query`update suppliers set name = ${name}, contactName = ${contactName}, email = ${email} where id = ${form.id}`;
   } else {
-    sql(`insert into suppliers (name, contactName, email) values (${name}, ${contactName}, ${email})`);
+    db.query`insert into suppliers (name, contactName, email) values (${name}, ${contactName}, ${email})`;
   }
 
   return listSuppliers();

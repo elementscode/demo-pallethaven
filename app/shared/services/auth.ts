@@ -1,4 +1,4 @@
-import { sql, session, AuthError, ForbiddenError } from "@elements/app";
+import { session, AuthError, ForbiddenError, db } from "@elements/app";
 
 export type Role = "manager" | "staff";
 
@@ -22,11 +22,9 @@ export function signin(email: string, password: string) {
     throw new AuthError("Enter your email and password.");
   }
 
-  let user = sql<UserRow>(
-    `select id, name, role from users
+  let user = db.query<UserRow>`select id, name, role from users
      where email = ${address}
-       and passwordHash = crypt(${password}, passwordHash)`,
-  ).first();
+       and passwordHash = crypt(${password}, passwordHash)`.first();
 
   if (!user) {
     throw new AuthError("That email and password do not match.");

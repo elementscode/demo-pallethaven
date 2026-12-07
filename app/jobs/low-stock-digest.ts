@@ -1,4 +1,4 @@
-import { Job, email, sql } from "@elements/app";
+import { Job, email, db } from "@elements/app";
 import LowStockEmail from "#app/emails/low-stock";
 import { lowStockProducts } from "#app/shared/services/inventory";
 
@@ -18,9 +18,7 @@ export class LowStockDigestJob extends Job<LowStockDigestJobFields> {
       return;
     }
 
-    let managers = sql<{ name: string; email: string }>(
-      `select name, email from users where role = 'manager' order by name`,
-    ).all();
+    let managers = db.query<{ name: string; email: string }>`select name, email from users where role = 'manager' order by name`.all();
 
     for (let manager of managers) {
       email({

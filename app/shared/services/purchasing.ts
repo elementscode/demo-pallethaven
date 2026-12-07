@@ -1,4 +1,4 @@
-import { LiveTable, sql, tx, ForbiddenError, ValidationError } from "@elements/app";
+import { LiveTable, sql, ForbiddenError, ValidationError, db } from "@elements/app";
 import { requireManager, requireUser } from "#app/shared/services/auth";
 import { recordMovement } from "#app/shared/services/inventory";
 import { SendPurchaseOrderJob } from "#app/jobs/send-purchase-order";
@@ -77,7 +77,7 @@ const readOnly = {
 
 /** Orders with their supplier and line totals, kept live by the schema's triggers. */
 export let purchaseOrders = new LiveTable<PurchaseOrder>({
-  select: (p) => sql<PurchaseOrder>(`
+  select: (p) => sql`
     select po.id, po.number, po.supplierId, s.name as supplierName, s.email as supplierEmail,
            po.status, po.createdByName, po.createdAt, po.sentAt, po.receivedAt,
            coalesce(l.lineCount, 0) as lineCount,
@@ -95,26 +95,24 @@ export let purchaseOrders = new LiveTable<PurchaseOrder>({
       where purchaseOrderId = po.id
     ) l on true
     where ${p.id ?? null}::uuid is null or po.id = ${p.id ?? null}::uuid
-  `),
+  `,
   ...readOnly,
 });
 
 /** One order's lines. */
 export let poLines = new LiveTable<PoLine>({
-  select: (p) => sql<PoLine>(`
+  select: (p) => sql`
     select l.id, l.purchaseOrderId, l.productId, p.sku, p.name,
            l.quantityOrdered, l.quantityReceived, l.unitCostCents, l.createdAt
     from poLines l
     join products p on p.id = l.productId
     where l.purchaseOrderId = ${p.purchaseOrderId}
-  `),
+  `,
   ...readOnly,
 });
 
 function lockOrder(purchaseOrderId: string): { status: PoStatus; supplierId: string } {
-  return sql<{ status: PoStatus; supplierId: string }>(
-    `select status, supplierId from purchaseOrders where id = ${purchaseOrderId} for update`,
-  ).firstOrThrow("That purchase order no longer exists.");
+  return db.query<{ status: PoStatus; supplierId: string }>`select status, supplierId from purchaseOrders where id = ${purchaseOrderId} for update`.firstOrThrow("That purchase order no longer exists.");
 }
 
 function lockDraft(purchaseOrderId: string): { supplierId: string } {
@@ -146,24 +144,24 @@ function wholeQuantity(value: number, message: string): number {
 export function createPurchaseOrder(supplierId: string): string {
   let user = requireManager();
 
-  if (sql(`select 1 from suppliers where id = ${supplierId}`).empty()) {
+  if (db.query`select 1 from suppliers where id = ${supplierId}`.empty()) {
     throw new ValidationError("Choose a supplier.");
   }
 
-  return tx(() => {
-    let order = sql<{ id: string }>(`
+  return db.tx(() => {
+    let order = db.query<{ id: string }>`
       insert into purchaseOrders (supplierId, createdByName)
       values (${supplierId}, ${user.name})
       returning id
-    `).firstOrThrow();
+    `.firstOrThrow();
 
-    sql(`
+    db.query`
       insert into poLines (purchaseOrderId, productId, quantityOrdered, unitCostCents)
       select ${order.id}, id, greatest(reorderPoint * 2 - onHand, 1), costCents
       from products
       where supplierId = ${supplierId} and onHand <= reorderPoint
       order by sku
-    `);
+    `;
 
     return order.id;
   });
@@ -174,23 +172,21 @@ export function addLine(purchaseOrderId: string, productId: string, quantity: nu
   requireManager();
   let units = wholeQuantity(quantity, "Order at least one unit.");
 
-  tx(() => {
+  db.tx(() => {
     let order = lockDraft(purchaseOrderId);
 
-    let product = sql<{ supplierId: string; costCents: number }>(
-      `select supplierId, costCents from products where id = ${productId}`,
-    ).firstOrThrow("That product no longer exists.");
+    let product = db.query<{ supplierId: string; costCents: number }>`select supplierId, costCents from products where id = ${productId}`.firstOrThrow("That product no longer exists.");
 
     if (product.supplierId !== order.supplierId) {
       throw new ValidationError("That product comes from a different supplier.");
     }
 
-    sql(`
+    db.query`
       insert into poLines (purchaseOrderId, productId, quantityOrdered, unitCostCents)
       values (${purchaseOrderId}, ${productId}, ${units}, ${product.costCents})
       on conflict (purchaseOrderId, productId)
       do update set quantityOrdered = poLines.quantityOrdered + excluded.quantityOrdered
-    `);
+    `;
   });
 }
 
@@ -199,13 +195,11 @@ export function setLineQuantity(lineId: string, quantity: number) {
   requireManager();
   let units = wholeQuantity(quantity, "Order at least one unit, or remove the line.");
 
-  tx(() => {
-    let line = sql<{ purchaseOrderId: string }>(
-      `select purchaseOrderId from poLines where id = ${lineId}`,
-    ).firstOrThrow("That line no longer exists.");
+  db.tx(() => {
+    let line = db.query<{ purchaseOrderId: string }>`select purchaseOrderId from poLines where id = ${lineId}`.firstOrThrow("That line no longer exists.");
 
     lockDraft(line.purchaseOrderId);
-    sql(`update poLines set quantityOrdered = ${units} where id = ${lineId}`);
+    db.query`update poLines set quantityOrdered = ${units} where id = ${lineId}`;
   });
 }
 
@@ -213,13 +207,11 @@ export function setLineQuantity(lineId: string, quantity: number) {
 export function removeLine(lineId: string) {
   requireManager();
 
-  tx(() => {
-    let line = sql<{ purchaseOrderId: string }>(
-      `select purchaseOrderId from poLines where id = ${lineId}`,
-    ).firstOrThrow("That line no longer exists.");
+  db.tx(() => {
+    let line = db.query<{ purchaseOrderId: string }>`select purchaseOrderId from poLines where id = ${lineId}`.firstOrThrow("That line no longer exists.");
 
     lockDraft(line.purchaseOrderId);
-    sql(`delete from poLines where id = ${lineId}`);
+    db.query`delete from poLines where id = ${lineId}`;
   });
 }
 
@@ -227,9 +219,9 @@ export function removeLine(lineId: string) {
 export function deletePurchaseOrder(purchaseOrderId: string) {
   requireManager();
 
-  tx(() => {
+  db.tx(() => {
     lockDraft(purchaseOrderId);
-    sql(`delete from purchaseOrders where id = ${purchaseOrderId}`);
+    db.query`delete from purchaseOrders where id = ${purchaseOrderId}`;
   });
 }
 
@@ -242,14 +234,14 @@ export function deletePurchaseOrder(purchaseOrderId: string) {
 export function sendPurchaseOrder(purchaseOrderId: string) {
   requireManager();
 
-  tx(() => {
+  db.tx(() => {
     lockDraft(purchaseOrderId);
 
-    if (sql(`select 1 from poLines where purchaseOrderId = ${purchaseOrderId}`).empty()) {
+    if (db.query`select 1 from poLines where purchaseOrderId = ${purchaseOrderId}`.empty()) {
       throw new ValidationError("Add at least one line before sending.");
     }
 
-    sql(`update purchaseOrders set status = 'sent', sentAt = now() where id = ${purchaseOrderId}`);
+    db.query`update purchaseOrders set status = 'sent', sentAt = now() where id = ${purchaseOrderId}`;
     new SendPurchaseOrderJob({ purchaseOrderId }).schedule();
   });
 }
@@ -265,10 +257,8 @@ export function receiveLine(lineId: string, quantity: number) {
   let user = requireUser();
   let units = wholeQuantity(quantity, "Receive at least one unit.");
 
-  tx(() => {
-    let line = sql<{ purchaseOrderId: string }>(
-      `select purchaseOrderId from poLines where id = ${lineId}`,
-    ).firstOrThrow("That line no longer exists.");
+  db.tx(() => {
+    let line = db.query<{ purchaseOrderId: string }>`select purchaseOrderId from poLines where id = ${lineId}`.firstOrThrow("That line no longer exists.");
 
     let order = lockOrder(line.purchaseOrderId);
 
@@ -280,9 +270,7 @@ export function receiveLine(lineId: string, quantity: number) {
       throw new ValidationError("This order has already been received in full.");
     }
 
-    let current = sql<{ productId: string; quantityOrdered: number; quantityReceived: number }>(
-      `select productId, quantityOrdered, quantityReceived from poLines where id = ${lineId} for update`,
-    ).firstOrThrow();
+    let current = db.query<{ productId: string; quantityOrdered: number; quantityReceived: number }>`select productId, quantityOrdered, quantityReceived from poLines where id = ${lineId} for update`.firstOrThrow();
 
     let remaining = current.quantityOrdered - current.quantityReceived;
 
@@ -292,20 +280,20 @@ export function receiveLine(lineId: string, quantity: number) {
       );
     }
 
-    sql(`update poLines set quantityReceived = quantityReceived + ${units} where id = ${lineId}`);
+    db.query`update poLines set quantityReceived = quantityReceived + ${units} where id = ${lineId}`;
 
-    sql(`select 1 from products where id = ${current.productId} for update`);
+    db.query`select 1 from products where id = ${current.productId} for update`;
     recordMovement(current.productId, units, "receipt", "", user.name, line.purchaseOrderId);
 
-    let open = !sql(`
+    let open = !db.query`
       select 1 from poLines
       where purchaseOrderId = ${line.purchaseOrderId} and quantityReceived < quantityOrdered
-    `).empty();
+    `.empty();
 
     if (open) {
-      sql(`update purchaseOrders set status = 'partially_received' where id = ${line.purchaseOrderId} and status <> 'partially_received'`);
+      db.query`update purchaseOrders set status = 'partially_received' where id = ${line.purchaseOrderId} and status <> 'partially_received'`;
     } else {
-      sql(`update purchaseOrders set status = 'received', receivedAt = now() where id = ${line.purchaseOrderId}`);
+      db.query`update purchaseOrders set status = 'received', receivedAt = now() where id = ${line.purchaseOrderId}`;
     }
   });
 }
@@ -314,14 +302,14 @@ export function receiveLine(lineId: string, quantity: number) {
 export function receiveAll(purchaseOrderId: string) {
   requireUser();
 
-  let open = sql<{ id: string; remaining: number }>(`
+  let open = db.query<{ id: string; remaining: number }>`
     select id, quantityOrdered - quantityReceived as remaining
     from poLines
     where purchaseOrderId = ${purchaseOrderId} and quantityReceived < quantityOrdered
     order by createdAt
-  `).all();
+  `.all();
 
-  tx(() => {
+  db.tx(() => {
     for (let line of open) {
       receiveLine(line.id, line.remaining);
     }
@@ -341,21 +329,21 @@ export interface PurchaseOrderSummary {
 
 /** An order as the supplier's email shows it. */
 export function purchaseOrderSummary(purchaseOrderId: string): PurchaseOrderSummary {
-  let order = sql<Omit<PurchaseOrderSummary, "lines" | "totalCents">>(`
+  let order = db.query<Omit<PurchaseOrderSummary, "lines" | "totalCents">>`
     select po.number, s.name as supplierName, s.contactName as supplierContact,
            s.email as supplierEmail, po.createdByName, po.sentAt
     from purchaseOrders po
     join suppliers s on s.id = po.supplierId
     where po.id = ${purchaseOrderId}
-  `).firstOrThrow("That purchase order no longer exists.");
+  `.firstOrThrow("That purchase order no longer exists.");
 
-  let lines = sql<PurchaseOrderSummary["lines"][number]>(`
+  let lines = db.query<PurchaseOrderSummary["lines"][number]>`
     select p.sku, p.name, l.quantityOrdered, l.unitCostCents
     from poLines l
     join products p on p.id = l.productId
     where l.purchaseOrderId = ${purchaseOrderId}
     order by p.sku
-  `).all();
+  `.all();
 
   let totalCents = lines.reduce((sum, l) => sum + l.quantityOrdered * l.unitCostCents, 0);
 

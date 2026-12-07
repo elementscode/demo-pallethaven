@@ -1,4 +1,4 @@
-import { test, equal, session, sql } from "@elements/app";
+import { test, equal, session, db } from "@elements/app";
 import { adjustStock, createProduct, formatMoney, isLow, parseMoney, products, updateProduct } from "#app/shared/services/inventory";
 import { expectError, loginAs, makeProduct, makeSupplier, onHand, suffix } from "#app/shared/lib/fixtures";
 
@@ -11,11 +11,11 @@ interface MovementRow {
 }
 
 function movements(productId: string): MovementRow[] {
-  return sql<MovementRow>(`
+  return db.query<MovementRow>`
     select delta, quantityAfter, reason, note, userName
     from stockMovements where productId = ${productId}
     order by createdAt, id
-  `).all();
+  `.all();
 }
 
 test("inventory", () => {
@@ -88,9 +88,7 @@ test("inventory", () => {
     loginAs("manager");
     let id = createProduct({ sku, name: "New", supplierId: supplier, cost: "$4.25", onHand: 6, reorderPoint: 2 });
 
-    let row = sql<{ sku: string; costCents: number; onHand: number }>(
-      `select sku, costCents, onHand from products where id = ${id}`,
-    ).firstOrThrow();
+    let row = db.query<{ sku: string; costCents: number; onHand: number }>`select sku, costCents, onHand from products where id = ${id}`.firstOrThrow();
 
     equal(row, { sku: sku.toUpperCase(), costCents: 425, onHand: 6 });
     equal(movements(id).map((m) => [m.reason, m.delta]), [["count", 6]]);
@@ -103,9 +101,7 @@ test("inventory", () => {
 
     updateProduct({ productId: product, name: "Renamed", supplierId: supplier, cost: "3", reorderPoint: 8 });
 
-    let row = sql<{ name: string; reorderPoint: number; costCents: number }>(
-      `select name, reorderPoint, costCents from products where id = ${product}`,
-    ).firstOrThrow();
+    let row = db.query<{ name: string; reorderPoint: number; costCents: number }>`select name, reorderPoint, costCents from products where id = ${product}`.firstOrThrow();
 
     equal(row, { name: "Renamed", reorderPoint: 8, costCents: 300 });
   });

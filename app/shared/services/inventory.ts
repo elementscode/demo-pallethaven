@@ -1,4 +1,4 @@
-import { LiveTable, sql, tx, ForbiddenError, ValidationError } from "@elements/app";
+import { LiveTable, sql, ForbiddenError, ValidationError, db } from "@elements/app";
 import { requireManager, requireUser } from "#app/shared/services/auth";
 
 export interface Product {
@@ -83,27 +83,26 @@ const readOnly = {
  * view itself is read-only.
  */
 export let products = new LiveTable<Product>({
-  select: (p) => sql<Product>(`
+  select: (p) => sql`
     select p.id, p.sku, p.name, p.supplierId, s.name as supplierName,
            p.costCents, p.onHand, p.reorderPoint, p.updatedAt
     from products p
     join suppliers s on s.id = p.supplierId
     where ${p.id ?? null}::uuid is null or p.id = ${p.id ?? null}::uuid
-  `),
+  `,
   ...readOnly,
 });
 
 /** One product's history, newest first, a page at a time. */
 export let stockMovements = new LiveTable<StockMovement>({
-  select: (p, w) => sql<StockMovement>(`
+  select: (p) => sql`
     select m.id, m.productId, m.delta, m.quantityAfter, m.reason, m.note,
            m.userName, m.purchaseOrderId, po.number as purchaseOrderNumber,
            m.createdAt
     from stockMovements m
     left join purchaseOrders po on po.id = m.purchaseOrderId
-    where m.productId = ${p.productId} and ${w.keyset("m")}
-    order by ${w.order("m")} ${w.page()}
-  `),
+    where m.productId = ${p.productId}
+  `,
   ...readOnly,
 });
 
@@ -129,10 +128,8 @@ export function adjustStock(input: Adjustment) {
     throw new ValidationError("Enter how many units to remove.");
   }
 
-  tx(() => {
-    let product = sql<{ onHand: number }>(
-      `select onHand from products where id = ${input.productId} for update`,
-    ).firstOrThrow("That product no longer exists.");
+  db.tx(() => {
+    let product = db.query<{ onHand: number }>`select onHand from products where id = ${input.productId} for update`.firstOrThrow("That product no longer exists.");
 
     let delta = input.reason === "count" ? quantity - product.onHand : -quantity;
 
@@ -156,16 +153,16 @@ export function recordMovement(
   userName: string,
   purchaseOrderId: string | null,
 ) {
-  let updated = sql<{ onHand: number }>(`
+  let updated = db.query<{ onHand: number }>`
     update products set onHand = onHand + ${delta}
     where id = ${productId}
     returning onHand
-  `).firstOrThrow("That product no longer exists.");
+  `.firstOrThrow("That product no longer exists.");
 
-  sql(`
+  db.query`
     insert into stockMovements (productId, delta, quantityAfter, reason, note, userName, purchaseOrderId)
     values (${productId}, ${delta}, ${updated.onHand}, ${reason}, ${note}, ${userName}, ${purchaseOrderId})
-  `);
+  `;
 }
 
 /** @rpc */
@@ -193,16 +190,16 @@ export function createProduct(input: NewProduct): string {
     throw new ValidationError("Quantities can't be negative.");
   }
 
-  if (!sql(`select 1 from products where sku = ${sku}`).empty()) {
+  if (!db.query`select 1 from products where sku = ${sku}`.empty()) {
     throw new ValidationError(`${sku} is already in use.`);
   }
 
-  return tx(() => {
-    let product = sql<{ id: string }>(`
+  return db.tx(() => {
+    let product = db.query<{ id: string }>`
       insert into products (sku, name, supplierId, costCents, onHand, reorderPoint)
       values (${sku}, ${name}, ${input.supplierId}, ${cost}, 0, ${reorderPoint})
       returning id
-    `).firstOrThrow();
+    `.firstOrThrow();
 
     recordMovement(product.id, onHand, "count", "opening stock count", user.name, null);
 
@@ -229,11 +226,11 @@ export function updateProduct(input: ProductDetails) {
     throw new ValidationError("The reorder point can't be negative.");
   }
 
-  sql(`
+  db.query`
     update products
     set name = ${name}, supplierId = ${input.supplierId}, costCents = ${cost}, reorderPoint = ${reorderPoint}
     where id = ${input.productId}
-  `);
+  `;
 }
 
 export interface LowStockRow {
@@ -245,11 +242,11 @@ export interface LowStockRow {
 }
 
 export function lowStockProducts(): LowStockRow[] {
-  return sql<LowStockRow>(`
+  return db.query<LowStockRow>`
     select p.sku, p.name, s.name as supplierName, p.onHand, p.reorderPoint
     from products p
     join suppliers s on s.id = p.supplierId
     where p.onHand <= p.reorderPoint
     order by s.name, p.sku
-  `).all();
+  `.all();
 }
