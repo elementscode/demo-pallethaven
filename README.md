@@ -1,12 +1,10 @@
 ![Inventory with purchase orders, built by Claude Code on Elements: the stock list with 40 products, low-stock and out-of-stock counts, stock value at cost, and Low and In stock status pills.](https://elements.dev/demos/01a0f3a8-b040-7715-93c5-0e3201d37782/poster?v=efd1183ca526)
 
-# Inventory with purchase orders, built by Claude Code on Elements
+# Build your own inventory system
 
-> Pallethaven is a full-stack app built with Claude Code on Elements.
+This repo is an finished inventory system, built by Claude Code on Elements. One command runs your own copy. Use the app as it is, or ask Claude Code for the changes you want.
 
-Stock levels with low-stock flags and movement history, purchase orders emailed to suppliers and received line by line, all live.
-
-Use this demo as inspiration, or as the starting point for your own app. Your agent creates a new app with this one as the scaffold, and you prompt it to add whatever features you want. The [demo page](https://elements.dev/demos/01a0f3a8-b040-7715-93c5-0e3201d37782) has the prompt that built this app.
+Stock levels with low-stock flags and movement history, purchase orders emailed to suppliers and received line by line, all live. The [demo page](https://elements.dev/demos/01a0f3a8-b040-7715-93c5-0e3201d37782) has the prompt that built this app. The source is MIT licensed.
 
 ## Run it on your machine
 
